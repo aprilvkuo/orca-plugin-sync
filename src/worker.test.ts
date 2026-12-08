@@ -2,20 +2,22 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { CommandRunner } from './core/command-runner.ts'
-import type { SyncPanelState } from './protocol.ts'
-import activate, { buildStatusBarPayload } from './worker.ts'
+import type { SyncStatusReport } from './core/types.ts'
+import activate, { buildStatusBarPayload, formatPendingApprovalsLogLines } from './worker.ts'
 
 function createMockOrca(settingsMap: Record<string, unknown> = {}) {
-  const handlers = new Map<string, (input: unknown, ctx: unknown) => Promise<unknown>>()
+  const panelHandlers = new Map<string, unknown>()
   const commands = new Map<string, (args: unknown, ctx: unknown) => Promise<unknown>>()
   const hostCalls: Array<{ method: string; params: unknown }> = []
   const storage = new Map<string, unknown>()
-  const posted: Array<{ event: string; payload: unknown }> = []
+  const orcaLogs: string[] = []
 
   const orca = {
     api: { major: 1, minor: 10 },
     grantedCapabilities: ['settings:own', 'storage:own', 'notifications:show'],
-    log: () => {},
+    log: (msg: string) => {
+      orcaLogs.push(msg)
+    },
     commands: {
       register: (id: string, fn: (args: unknown, ctx: unknown) => Promise<unknown>) => {
         commands.set(id, fn)
@@ -29,13 +31,11 @@ function createMockOrca(settingsMap: Record<string, unknown> = {}) {
       on: () => ({ dispose() {} })
     },
     panels: {
-      handle: (name: string, fn: (input: unknown, ctx: unknown) => Promise<unknown>) => {
-        handlers.set(name, fn)
+      handle: (name: string, fn: unknown) => {
+        panelHandlers.set(name, fn)
         return { dispose() {} }
       },
-      post: (event: string, payload: unknown) => {
-        posted.push({ event, payload })
-      }
+      post: () => {}
     },
     storage: {
       get: async (k: string) => storage.get(k) ?? null,
@@ -69,10 +69,55 @@ function createMockOrca(settingsMap: Record<string, unknown> = {}) {
     }
   } as unknown as OrcaWorkerApi
 
-  return { orca, handlers, commands, hostCalls, posted }
+  return { orca, panelHandlers, commands, hostCalls, orcaLogs }
 }
 
-test('worker IPC handles pull -> pending approval -> explicit confirmed approve and updates statusBar', async () => {
+function makeInSyncStatus(): SyncStatusReport {
+  return {
+    checkedAt: '2026-12-08T09:00:00.000Z',
+    ghAuthenticated: true,
+    ghLogin: 'aprilvkuo',
+    ghError: null,
+    repo: 'aprilvkuo/orca-plugins-sync',
+    repoExists: true,
+    repoIsPrivate: true,
+    repoHtmlUrl: 'https://github.com/aprilvkuo/orca-plugins-sync',
+    remoteManifestExists: true,
+    remoteUpdatedAt: '2026-12-08T08:00:00.000Z',
+    remoteUpdatedByHost: 'mac-mini',
+    remoteSha: 'sha-1',
+    local: {
+      collectedAt: '2026-12-08T09:00:00.000Z',
+      host: 'mac-mini',
+      catalogs: [],
+      plugins: [],
+      manifest: { schemaVersion: 1, updatedAt: '', updatedByHost: 'mac-mini', catalogs: [], plugins: [] },
+      lockFileUsed: true,
+      warnings: []
+    },
+    diff: {
+      catalogsToAdd: [],
+      pluginsToInstall: [],
+      pluginsToUpdate: [],
+      pluginsToEnable: [],
+      pluginsToDisable: [],
+      localOnlyPlugins: [],
+      pluginsToUninstall: [],
+      skippedUnsyncable: [],
+      summary: {
+        pullChangesCount: 0,
+        pushChangesCount: 0,
+        localOnlyCount: 0,
+        uninstallCount: 0,
+        skippedCount: 0,
+        inSync: true
+      }
+    },
+    warnings: []
+  }
+}
+
+test('headless worker registers only the 3 commands (no panel IPC), logs pending approvals to console.info, and sends notifications', async () => {
   const remoteManifest = {
     schemaVersion: 1,
     updatedAt: '2026-12-08T08:00:00.000Z',
@@ -95,26 +140,30 @@ test('worker IPC handles pull -> pending approval -> explicit confirmed approve 
     ]
   }
 
-  let installed = false
+  let sawApproveFlag = false
   const runner: CommandRunner = async (_cmd, args) => {
+    if (args.includes('--approve')) sawApproveFlag = true
+
     if (args[0] === 'plugin' && args[1] === 'list') {
-      const plugins = installed
-        ? [
-            {
-              pluginKey: 'aprilvkuo.bot-projects-board',
-              name: 'Bot Projects Board',
-              version: '0.5.8',
-              status: 'running',
-              execution: 'trusted-worker',
-              source: {
-                kind: 'git',
-                url: 'https://github.com/aprilvkuo/bot-projects-board',
-                ref: 'v0.5.8'
+      return {
+        exitCode: 0,
+        stdout: JSON.stringify({
+          ok: true,
+          result: {
+            plugins: [
+              {
+                pluginKey: 'local.regia',
+                name: 'Regia',
+                version: '0.9.1',
+                status: 'disabled',
+                execution: 'trusted-worker',
+                source: { kind: 'local-path', reference: '/Users/example/regia' }
               }
-            }
-          ]
-        : []
-      return { exitCode: 0, stdout: JSON.stringify({ ok: true, result: { plugins } }), stderr: '' }
+            ]
+          }
+        }),
+        stderr: ''
+      }
     }
     if (args[0] === 'plugin' && args[1] === 'catalog' && args[2] === 'list') {
       return { exitCode: 0, stdout: JSON.stringify({ ok: true, result: { catalogs: [] } }), stderr: '' }
@@ -140,11 +189,17 @@ test('worker IPC handles pull -> pending approval -> explicit confirmed approve 
         })
       }
     }
-    if (args[0] === 'plugin' && args[1] === 'install') {
-      if (args.includes('--approve')) {
-        installed = true
-        return { exitCode: 0, stdout: JSON.stringify({ ok: true }), stderr: '' }
+    if (args[0] === 'api' && args[1] === '-X' && args[2] === 'PUT') {
+      return {
+        exitCode: 0,
+        stderr: '',
+        stdout: JSON.stringify({
+          content: { sha: 'sha-2' },
+          commit: { sha: 'abcdef123456' }
+        })
       }
+    }
+    if (args[0] === 'plugin' && args[1] === 'install') {
       return {
         exitCode: 3,
         stderr: '',
@@ -157,91 +212,132 @@ test('worker IPC handles pull -> pending approval -> explicit confirmed approve 
               pluginKey: 'aprilvkuo.bot-projects-board',
               name: 'Bot Projects Board',
               version: '0.5.8',
-              approvalFingerprint: 'ap1-worker-test',
-              grants: { execution: 'trusted-worker', capabilities: [], contributions: [] },
+              approvalFingerprint: 'ap1-headless-test',
+              grants: {
+                execution: 'trusted-worker',
+                executionDescription: 'Runs Node.js worker',
+                capabilities: [{ kind: 'settings:own', description: 'Own settings' }],
+                contributions: [{ kind: 'panels', name: 'Bot 项目看板' }]
+              },
               command:
-                'orca plugin install https://github.com/aprilvkuo/bot-projects-board --ref v0.5.8 --json --approve ap1-worker-test'
+                'orca plugin install https://github.com/aprilvkuo/bot-projects-board --ref v0.5.8 --json --approve ap1-headless-test'
             }
           }
+        })
+      }
+    }
+    if (args[0] === 'plugin' && args[1] === 'update' && args[2] === '--all') {
+      return {
+        exitCode: 0,
+        stderr: '',
+        stdout: JSON.stringify({
+          ok: true,
+          result: { updated: [], upToDate: ['aprilvkuo.plugin-sync'] }
         })
       }
     }
     throw new Error(`Unexpected command: ${args.join(' ')}`)
   }
 
-  const { orca, handlers, commands, hostCalls } = createMockOrca({
+  const consoleLines: string[] = []
+  const { orca, panelHandlers, commands, hostCalls } = createMockOrca({
+    statusBarMode: 'only-when-needed',
     autoCheckEnabled: true,
     autoCheckIntervalMinutes: 60,
     autoUpdateSafePlugins: false
   })
 
-  activate(orca, { runner, lockFilePath: null, disableTimers: true })
+  activate(orca, {
+    runner,
+    lockFilePath: null,
+    disableTimers: true,
+    consoleInfo: (line) => consoleLines.push(line)
+  })
 
-  assert.ok(commands.has('orca-plugin-sync.openPanel'))
-  assert.ok(commands.has('orca-plugin-sync.pushNow'))
-  assert.ok(commands.has('orca-plugin-sync.pullNow'))
-  assert.ok(commands.has('orca-plugin-sync.checkUpdates'))
+  // Headless verification: zero panel handlers, no openPanel command, exact 3 commands
+  assert.equal(panelHandlers.size, 0)
+  assert.deepEqual(Array.from(commands.keys()).sort(), [
+    'orca-plugin-sync.checkUpdates',
+    'orca-plugin-sync.pullNow',
+    'orca-plugin-sync.pushNow'
+  ])
 
-  const initial = (await handlers.get('sync.getState')!({ force: true }, {})) as SyncPanelState
-  assert.equal(initial.status?.diff?.summary.pullChangesCount, 1)
+  // 1. pullNow collects exit-3 approval, logs exact permissions & --approve command to console.info, and notifies
+  const pullMsg = String(await commands.get('orca-plugin-sync.pullNow')!(undefined, {}))
+  assert.equal(sawApproveFlag, false)
+  assert.match(pullMsg, /待审批 1 项/)
+  assert.match(pullMsg, /orca plugin logs aprilvkuo\.plugin-sync/)
+  assert.ok(consoleLines.some((l) => l.includes('Permissions: settings:own')))
+  assert.ok(consoleLines.some((l) => l.includes('--approve ap1-headless-test')))
 
-  const pullResp = (await handlers.get('sync.pull')!({ prune: false }, {})) as {
-    state: SyncPanelState
-  }
-  assert.equal(pullResp.state.pendingApprovals.length, 1)
-  const approvalId = pullResp.state.pendingApprovals[0].id
-
-  // Must refuse unconfirmed approval
-  await assert.rejects(
-    () => handlers.get('sync.approve')!({ approvalId, confirmed: false }, {}),
-    /confirmation is required/i
-  )
-
-  // Confirmed approval succeeds and status bar updates to synced
-  const approveResp = (await handlers.get('sync.approve')!({ approvalId, confirmed: true }, {})) as {
-    state: SyncPanelState
-  }
-  assert.equal(approveResp.state.pendingApprovals.length, 0)
-  assert.equal(approveResp.state.status?.diff?.summary.inSync, true)
-
-  const statusBarUpdates = hostCalls
+  // Status bar becomes visible with warning for pending approval
+  const statusUpdates = hostCalls
     .filter((c) => c.method === 'statusBar.update')
-    .map((c) => (c.params as { text: string }).text)
-  assert.ok(statusBarUpdates.includes('待拉取 1'))
-  assert.ok(statusBarUpdates.includes('待审批 1'))
-  assert.ok(statusBarUpdates.includes('插件已同步'))
+    .map((c) => c.params as { visible: boolean; text: string; tone: string })
+  const latestBar = statusUpdates[statusUpdates.length - 1]
+  assert.equal(latestBar.visible, true)
+  assert.equal(latestBar.text, '待审批 1')
+  assert.equal(latestBar.tone, 'warning')
+
+  // 2. pushNow sends notification mentioning local-path skipped
+  const pushMsg = String(await commands.get('orca-plugin-sync.pushNow')!(undefined, {}))
+  assert.match(pushMsg, /local-path/)
+
+  // 3. checkUpdates runs update --all and returns summary + notification
+  const checkMsg = String(await commands.get('orca-plugin-sync.checkUpdates')!(undefined, {}))
+  assert.match(checkMsg, /安全更新 0 项/)
+
+  const notifications = hostCalls.filter((c) => c.method === 'notifications.show')
+  assert.ok(notifications.length >= 3)
 })
 
-test('buildStatusBarPayload shows warning when gh is unauthenticated', () => {
-  const payload = buildStatusBarPayload(
+test('buildStatusBarPayload enforces statusBarMode noise reduction (only-when-needed vs always vs hidden)', () => {
+  const inSync = makeInSyncStatus()
+
+  // Default only-when-needed: hidden when fully in sync with 0 pending approvals
+  const quiet = buildStatusBarPayload(inSync, [], null, 'only-when-needed')
+  assert.equal(quiet.visible, false)
+  assert.equal(quiet.text, '插件已同步')
+
+  // always: visible even when in sync
+  const always = buildStatusBarPayload(inSync, [], null, 'always')
+  assert.equal(always.visible, true)
+  assert.equal(always.text, '插件已同步')
+
+  // only-when-needed: visible when there is a pull diff or error
+  const withDiff = makeInSyncStatus()
+  withDiff.diff!.summary.inSync = false
+  withDiff.diff!.summary.pullChangesCount = 2
+  const alertDiff = buildStatusBarPayload(withDiff, [], null, 'only-when-needed')
+  assert.equal(alertDiff.visible, true)
+  assert.equal(alertDiff.text, '待拉取 2')
+
+  // hidden: hidden even when there is a diff or error
+  const hiddenDiff = buildStatusBarPayload(withDiff, [], null, 'hidden')
+  assert.equal(hiddenDiff.visible, false)
+  const hiddenErr = buildStatusBarPayload(inSync, [], 'network error', 'hidden')
+  assert.equal(hiddenErr.visible, false)
+})
+
+test('formatPendingApprovalsLogLines outputs permissions, fingerprint, and approve command', () => {
+  const lines = formatPendingApprovalsLogLines([
     {
-      checkedAt: '2026-12-08T09:00:00.000Z',
-      ghAuthenticated: false,
-      ghLogin: null,
-      ghError: 'not logged in',
-      repo: null,
-      repoExists: false,
-      repoIsPrivate: null,
-      repoHtmlUrl: null,
-      remoteManifestExists: false,
-      remoteUpdatedAt: null,
-      remoteUpdatedByHost: null,
-      remoteSha: null,
-      local: {
-        collectedAt: '2026-12-08T09:00:00.000Z',
-        host: 'mbp',
-        catalogs: [],
-        plugins: [],
-        manifest: { schemaVersion: 1, updatedAt: '', updatedByHost: 'mbp', catalogs: [], plugins: [] },
-        lockFileUsed: false,
-        warnings: []
-      },
-      diff: null,
-      warnings: []
-    },
-    [],
-    null
-  )
-  assert.equal(payload.text, '未登录 gh')
-  assert.equal(payload.tone, 'warning')
+      id: 'plugin:install:acme.demo',
+      kind: 'plugin',
+      action: 'install',
+      target: 'acme.demo',
+      displayName: 'Demo',
+      version: '1.0.0',
+      execution: 'trusted-worker',
+      capabilities: [{ kind: 'storage:own', description: 'Own storage' }],
+      contributions: [{ kind: 'commands', name: 'Demo Run' }],
+      fingerprint: 'ap1-xyz',
+      approveCommand: 'orca plugin install acme.demo --json --approve ap1-xyz',
+      approveArgs: ['plugin', 'install', 'acme.demo', '--json', '--approve', 'ap1-xyz']
+    }
+  ])
+  const joined = lines.join('\n')
+  assert.match(joined, /Permissions: storage:own/)
+  assert.match(joined, /Fingerprint: ap1-xyz/)
+  assert.match(joined, /Approve cmd: orca plugin install acme\.demo --json --approve ap1-xyz/)
 })

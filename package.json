@@ -1,7 +1,7 @@
 {
   "name": "orca-plugin-sync",
-  "version": "0.1.0",
-  "description": "Account-bound remote sync for Orca plugins & custom catalogs via a private GitHub repository (Orca plugin + standalone CLI).",
+  "version": "0.2.0",
+  "description": "Headless account-bound remote sync for Orca plugins & custom catalogs via a private GitHub repository (Orca plugin + standalone CLI).",
   "type": "module",
   "license": "MIT",
   "repository": {
