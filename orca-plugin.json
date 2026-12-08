@@ -1,6 +1,6 @@
 {
   "manifestVersion": 2,
-  "id": "orca-plugin-sync",
+  "id": "plugin-sync",
   "name": "Orca Plugin Sync",
   "version": "0.1.0",
   "description": "Sync installed Orca plugins, enable/disable state, and custom catalogs across machines using your private GitHub repository, with strict secret sanitization and explicit approval guidance.",

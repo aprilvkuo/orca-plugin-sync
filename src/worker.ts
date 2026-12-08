@@ -660,7 +660,7 @@ export default function activate(orca: OrcaWorkerApi, deps: WorkerDeps = {}): vo
   orca.commands.register('orca-plugin-sync.openPanel', async () => {
     const settings = await readPluginSettings(orca)
     const orcaBin = await resolveBinaryPath(settings.orcaCliPath || undefined, 'orca')
-    for (const pluginKey of ['aprilvkuo.orca-plugin-sync', 'local.orca-plugin-sync']) {
+    for (const pluginKey of ['aprilvkuo.plugin-sync', 'local.plugin-sync']) {
       try {
         const res = await runner(
           orcaBin,

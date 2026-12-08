@@ -70,8 +70,15 @@ export class OrcaPluginSyncService {
 
     let repo: string | null = null
     try {
-      const resolved = await this.store.resolveRepoSlug(this.deps.repo)
-      repo = resolved.repo
+      if (this.deps.repo?.trim()) {
+        const resolved = await this.store.resolveRepoSlug(this.deps.repo)
+        repo = resolved.repo
+      } else if (auth.authenticated && auth.login) {
+        repo = `${auth.login}/orca-plugins-sync`
+      } else {
+        const resolved = await this.store.resolveRepoSlug(undefined)
+        repo = resolved.repo
+      }
     } catch (err) {
       return {
         checkedAt,

@@ -2,7 +2,7 @@
 
 随 GitHub 账号自动定位私有仓库的 **Orca 插件 & 自定义 Catalog 跨机同步工具**，同时提供：
 
-1. **独立 Orca 插件**（`manifestVersion: 2`, `execution: "trusted-worker"`, `pluginApi: 1`）：右侧边栏同步面板 + 底部状态栏实时提醒 + 4 个快捷命令 + 后台定时检查（可选免审批安全更新）。
+1. **独立 Orca 插件**（`manifestVersion: 2`, `id: "plugin-sync"`, `pluginKey: "aprilvkuo.plugin-sync"`, `execution: "trusted-worker"`, `pluginApi: 1`）：右侧边栏同步面板 + 底部状态栏实时提醒 + 4 个快捷命令 + 后台定时检查（可选免审批安全更新）。
 2. **内置零依赖 CLI**（`bin/orca-plugin-sync.mjs`）：与插件 100% 共享同一核心引擎（`src/core/`），方便新机首次 bootstrap、脚本巡检与交互式审批。
 
 ---

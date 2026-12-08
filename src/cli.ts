@@ -141,9 +141,8 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
 
 function formatDiffLines(diff: SyncDiffPlan): string[] {
   const lines: string[] = []
-  if (diff.summary.inSync && diff.skippedUnsyncable.length === 0) {
+  if (diff.summary.inSync) {
     lines.push('  ✓ In sync (no pending pull/push changes)')
-    return lines
   }
   if (diff.catalogsToAdd.length > 0) {
     lines.push(`  + Catalogs to add (${diff.catalogsToAdd.length}):`)
@@ -238,6 +237,9 @@ function formatStatusText(report: SyncStatusReport): string {
   lines.push(
     `Sync repository: ${report.repo || '(unresolved)'}${report.repoExists ? (report.repoIsPrivate ? ' [private]' : ' [PUBLIC - WARNING]') : ' [not created yet]'}`
   )
+  if (report.ghError && report.ghAuthenticated) {
+    lines.push(`Repo error     : ${report.ghError}`)
+  }
   if (report.remoteManifestExists) {
     lines.push(
       `Remote manifest: updated ${report.remoteUpdatedAt || 'unknown'} by ${report.remoteUpdatedByHost || 'unknown'}`
