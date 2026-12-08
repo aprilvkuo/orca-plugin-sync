@@ -1,0 +1,125 @@
+{
+  "manifestVersion": 2,
+  "id": "orca-plugin-sync",
+  "name": "Orca Plugin Sync",
+  "version": "0.1.0",
+  "description": "Sync installed Orca plugins, enable/disable state, and custom catalogs across machines using your private GitHub repository, with strict secret sanitization and explicit approval guidance.",
+  "repository": "https://github.com/aprilvkuo/orca-plugin-sync",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "orca-plugin-sync",
+        "title": "Orca 插件同步",
+        "icon": "cloud",
+        "entry": "panel/index.html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "orca-plugin-sync.openPanel",
+        "title": "Orca Plugin Sync: 打开插件同步面板",
+        "when": "global"
+      },
+      {
+        "id": "orca-plugin-sync.pushNow",
+        "title": "Orca Plugin Sync: 立即推送清单 (Push)",
+        "when": "global"
+      },
+      {
+        "id": "orca-plugin-sync.pullNow",
+        "title": "Orca Plugin Sync: 立即拉取对齐 (Pull)",
+        "when": "global"
+      },
+      {
+        "id": "orca-plugin-sync.checkUpdates",
+        "title": "Orca Plugin Sync: 检查插件更新 (update --all)",
+        "when": "global"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "orca-plugin-sync-status",
+        "text": "插件同步",
+        "icon": "cloud",
+        "tone": "neutral",
+        "tooltip": "Orca 插件同步：正在检查同步状态…",
+        "command": "orca-plugin-sync.openPanel"
+      }
+    ],
+    "settings": [
+      {
+        "key": "syncRepo",
+        "title": "GitHub 私有同步仓库 (owner/repo)",
+        "description": "用于存放 manifest.json 与可选自定义 orca-catalog.json 的 GitHub 私有仓库。留空时自动推导为 <gh-login>/orca-plugins-sync。",
+        "type": "string",
+        "default": "",
+        "placeholder": "<gh-login>/orca-plugins-sync"
+      },
+      {
+        "key": "autoCheckEnabled",
+        "title": "启用后台定时差异检查",
+        "description": "在状态栏定期检查本机与远端同步清单的差异，以及待审批提醒（只读检查，不自动修改或自动批准）。",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "autoCheckIntervalMinutes",
+        "title": "定时检查间隔（分钟）",
+        "description": "后台定时检查同步状态的时间间隔（10 到 1440 分钟，默认 60 分钟）。",
+        "type": "integer",
+        "default": 60,
+        "minimum": 10,
+        "maximum": 1440
+      },
+      {
+        "key": "autoUpdateSafePlugins",
+        "title": "定时自动更新免审批插件",
+        "description": "开启后，后台定时检查会附带执行 `orca plugin update --all --json`，仅应用无需新增权限的安全更新；任何需要 `--approve` 的变更绝不自动批准，仅在面板与状态栏提醒。",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "orcaCliPath",
+        "title": "Orca CLI 路径",
+        "description": "可选，指定 orca 可执行文件路径（当 PATH 中找不到时填写）。",
+        "type": "string",
+        "default": "",
+        "placeholder": "orca"
+      },
+      {
+        "key": "ghCliPath",
+        "title": "GitHub CLI (gh) 路径",
+        "description": "可选，指定 gh 可执行文件路径（当 PATH 中找不到时填写）。",
+        "type": "string",
+        "default": "",
+        "placeholder": "gh"
+      },
+      {
+        "key": "environment",
+        "title": "目标 Orca 环境",
+        "description": "可选，指定配对的远端 Orca 环境名称或 ID；留空表示本机 Orca。",
+        "type": "string",
+        "default": "",
+        "placeholder": "local or paired environment name"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "notifications:show"
+    }
+  ]
+}

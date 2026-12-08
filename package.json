@@ -1,0 +1,21 @@
+{
+  "name": "orca-plugin-sync",
+  "version": "0.1.0",
+  "description": "Account-bound remote sync for Orca plugins & custom catalogs via a private GitHub repository (Orca plugin + standalone CLI).",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/aprilvkuo/orca-plugin-sync.git"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "bin": {
+    "orca-plugin-sync": "./bin/orca-plugin-sync.mjs"
+  },
+  "scripts": {
+    "test": "node --test src/core/*.test.ts src/*.test.ts",
+    "cli": "node ./bin/orca-plugin-sync.mjs"
+  }
+}
